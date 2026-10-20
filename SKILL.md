@@ -1,128 +1,210 @@
 ---
 name: outlook-toplu-mail
-description: Use when sending the same Outlook draft email to multiple recipients listed in an Excel file. Triggers when user asks to send an RFQ, inquiry, or any draft to a supplier/company list in an Excel table.
+description: Use when preparing the same Outlook draft email for multiple recipients listed in an Excel file. Creates one ready draft per recipient in Drafts; never sends. Triggers when user asks to send/prepare an RFQ, inquiry, or any draft to a supplier/company list in an Excel table.
 ---
 
-# Outlook Toplu Mail Gönderimi
+# Outlook Toplu Mail Taslakları
 
-Outlook'ta hazır bir taslağı, Excel'deki firma listesindeki her adrese ayrı ayrı gönderir.
-Orijinal taslağa dokunulmaz; Subject, gövde, CC, ekler birebir korunur, sadece To değişir.
+Outlook'ta hazır bir taslağı, Excel'deki firma listesindeki her adres için ayrı bir taslak olarak
+Taslaklar klasörüne kaydeder. **Mail gönderilmez** — Outlook'ta gönderme, taşıma, silme yasak;
+gönderen her zaman kullanıcıdır.
+Orijinal taslağa dokunulmaz; Subject, gövde, CC, **ekler** birebir korunur, sadece To değişir.
+
+---
+
+## RFQ / TALEP MAİLLERİ HAKKINDA ÖNEMLI KURAL
+
+> **Mail gövdesi kısa tutulur.** Asıl talep (ürün listesi, teknik şartname vb.) **EK olarak** gönderilir —
+> Excel, PDF veya Word dosyası. Mail gövdesine ürün tablosu, uzun liste **yazılmaz.**
+>
+> Doğru yaklaşım: *"Ekli talebimize göre fiyat teklifinizi iletmenizi rica ederiz."*
+>
+> Bu yüzden taslakta mutlaka **ek var mı kontrol et**. Ek yoksa kullanıcıyı uyar.
 
 ---
 
 ## AKIŞ — 4 ADIM
 
-### Adım 1 — Excel'i oku (Python)
+### Adım 1 — Excel'i oku ve alıcıları belirle
 
 **ÖNEMLİ:** Aynı Excel dosyasının farklı sheet'leri farklı firma listeleri içerebilir.
 `wb.active` dosyanın en son kaydedildiğindeki sheet'i döndürür — o anda Excel'de hangi
 sheet'in seçili olduğunu yansıtmaz. Bu yüzden sheet'i kullanıcıyla doğrula.
 
 ```python
-import openpyxl, sys, io
+import openpyxl, shutil, sys, io
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-wb = openpyxl.load_workbook("EXCEL_YOLU")
 
-# Tüm sheet'leri ve aktif sheet'i göster
+# Dosya açıksa kopyala, kopyadan oku
+src = r"EXCEL_YOLU"
+tmp = r"C:\Users\tugrademirors\AppData\Local\Temp\kardex_tmp_read.xlsx"
+shutil.copy2(src, tmp)
+
+wb = openpyxl.load_workbook(tmp)
 print("Mevcut sheet'ler:", wb.sheetnames)
 print("Aktif sheet (son kayıt):", wb.active.title)
 ```
 
-Çıktıyı kullanıcıya göster ve **hangi sheet'i kullanmasını istediğini sor:**
+Çıktıyı kullanıcıya göster ve **hangi sheet'i kullanmasını istediğini sor.**
 
-> "Excel'de şu sheet'ler var: [...]. Hangi sheet'teki listeyi kullanayım?"
-
-Kullanıcı onayladıktan sonra o sheet'i yükle:
+Kullanıcı onayladıktan sonra o sheet'i yükle ve alıcıları çıkar:
 
 ```python
 ws = wb["KULLANICI_SHEET_ADI"]   # wb.active değil — kullanıcının seçtiği
-for row in ws.iter_rows(values_only=True):
-    print(row)
+
+firms = []
+for row in ws.iter_rows(min_row=2, values_only=True):
+    if row[1] and row[5]:   # Şirket adı ve email dolu
+        firms.append({"name": row[1], "email": row[5]})
+
+for f in firms:
+    print(f["name"], "|", f["email"])
 ```
 
-- Hangi sütunda e-posta adresi olduğunu tespit et (genellikle header'da "E-Mail" geçer)
-- Firma adı ve e-posta adreslerini listele, kullanıcıya göster
+**Renk filtresi (sarı veya başka renk işaretli satırlar):**
+
+Kullanıcı "sarı olanları gönder" veya "işaretli olanlara gönder" diyorsa:
+
+```python
+import openpyxl, shutil
+
+src = r"EXCEL_YOLU"
+tmp = r"C:\Users\tugrademirors\AppData\Local\Temp\kardex_tmp_read.xlsx"
+shutil.copy2(src, tmp)
+
+wb = openpyxl.load_workbook(tmp)
+ws = wb["SHEET_ADI"]
+
+firms = []
+for row in ws.iter_rows(min_row=2):
+    is_colored = False
+    for cell in row:
+        f = cell.fill
+        if f and f.fgColor and f.fgColor.type == 'rgb':
+            rgb = f.fgColor.rgb  # 'FFFFFFXX' formatında
+            if len(rgb) == 8:
+                r = int(rgb[2:4], 16)
+                g = int(rgb[4:6], 16)
+                b = int(rgb[6:8], 16)
+                # Sarı: yüksek R, yüksek G, düşük B
+                if r > 200 and g > 200 and b < 100:
+                    is_colored = True
+                    break
+    if is_colored:
+        vals = [c.value for c in row]
+        if vals[1] and vals[5]:
+            firms.append({"name": str(vals[1]), "email": str(vals[5])})
+
+for f in firms:
+    print(f["name"], "|", f["email"])
+```
+
+Firma listesini kullanıcıya göster, onay al.
+
+---
 
 ### Adım 2 — Taslağı doğrula
 
-Göndermeden önce taslağın içeriğini kullanıcıya yaz:
+Outlook'taki en son değiştirilen taslağı oku:
 
+```python
+import win32com.client as win32, pythoncom
+pythoncom.CoInitialize()
+outlook = win32.Dispatch('outlook.application')
+ns = outlook.GetNamespace('MAPI')
+drafts = ns.GetDefaultFolder(16)
+items = drafts.Items
+items.Sort('[LastModificationTime]', True)
+draft = items.GetFirst()
+
+print("KONU:", draft.Subject)
+print("CC:", draft.CC)
+print("EK SAYISI:", draft.Attachments.Count)
+for i in range(1, draft.Attachments.Count + 1):
+    print("  Ek:", draft.Attachments.Item(i).FileName)
+print("GÖVDE (ilk 300 karakter):", draft.Body[:300])
 ```
-KONU: ...
-CC: ...
-EK SAYISI: ...
-GÖVDE (ilk ~500 karakter): ...
+
+Kullanıcıya göster:
+```
+KONU    : ...
+CC      : ...
+EKLER   : dosya1.xlsx, dosya2.pdf  (veya "Ek yok")
+GÖVDE   : (ilk ~300 karakter)
 ```
 
-Kullanıcı "tamam gönder" deyene kadar bekle.
+> **Ek yoksa uyar:** "Taslakta ek bulunamadı. RFQ maillerinde asıl talep dosyasının ek olarak
+> eklenmesi gerekir. Devam etmek istiyor musunuz?"
 
-### Adım 3 — PowerShell script'i yaz ve çalıştır
+Kullanıcı "tamam" / "evet" deyene kadar taslakları oluşturma. Hiçbir durumda `Send()` çağırma.
 
-Script'i `C:/Users/tugrademirors/AppData/Local/Temp/send_bulk.ps1` olarak yaz, sonra çalıştır:
+---
 
-```powershell
-$outlook = New-Object -ComObject Outlook.Application
-$ns = $outlook.GetNamespace('MAPI')
-$drafts = $ns.GetDefaultFolder(16)   # 16 = olDrafts
+### Adım 3 — Python ile taslakları oluştur (draft.Copy() kullanarak)
 
-# Taslağı bul (konu keyword'e göre)
-$draft = $null
-foreach ($item in $drafts.Items) {
-    if ($item.Subject -like '*KEYWORD*') {
-        $draft = $item
-        break
-    }
-}
+**ZORUNLU:** Her firma için `draft.Copy()` ile kopya oluştur ve `Save()` ile Taslaklar'a kaydet — orijinal taslak bozulmaz,
+ekler ve CC dahil her şey korunur. `CreateItem(0)` **kullanma** — ekler kaybolur.
 
-if ($draft -eq $null) { Write-Output "HATA: Taslak bulunamadi!"; exit 1 }
+Script'i dosyaya yaz ve çalıştır:
 
-$firmalar = @(
-    @{No=1; Ad="Firma Adı"; Email="email@domain.com"},
+```python
+import win32com.client as win32, pythoncom, time
+pythoncom.CoInitialize()
+outlook = win32.Dispatch('outlook.application')
+ns = outlook.GetNamespace('MAPI')
+drafts = ns.GetDefaultFolder(16)
+items = drafts.Items
+items.Sort('[LastModificationTime]', True)
+draft = items.GetFirst()
+
+firms = [
+    {"name": "Firma Adı 1", "email": "email1@domain.com"},
     # ... tüm firmalar
-)
+]
 
-$basarili = 0; $basarisiz = 0
+sent, failed = [], []
 
-foreach ($firma in $firmalar) {
-    try {
-        $kopya = $draft.Copy()
+for i, firm in enumerate(firms, 1):
+    try:
+        kopya = draft.Copy()
 
-        # Mevcut To alıcılarını temizle
-        $kaldir = @()
-        foreach ($r in $kopya.Recipients) {
-            if ($r.Type -eq 1) { $kaldir += $r }   # 1 = olTo
-        }
-        foreach ($r in $kaldir) { $r.Delete() }
+        # To alıcılarını temizle, yeni ekle
+        to_remove = [r for r in kopya.Recipients if r.Type == 1]
+        for r in to_remove:
+            r.Delete()
 
-        # Yeni alıcı ekle
-        $yeni = $kopya.Recipients.Add($firma.Email)
-        $yeni.Type = 1
-        $kopya.Recipients.ResolveAll() | Out-Null
-        $kopya.Send()
+        yeni = kopya.Recipients.Add(firm["email"])
+        yeni.Type = 1  # olTo
+        kopya.Recipients.ResolveAll()
+        kopya.Save()  # Taslaklar'da kalır; ASLA Send() kullanma
 
-        Write-Output ("[" + $firma.No + "/" + $firmalar.Count + "] GONDERILDI: " + $firma.Ad + " <" + $firma.Email + ">")
-        $basarili++
-        Start-Sleep -Milliseconds 800   # Outlook'u yormamak için
-    }
-    catch {
-        Write-Output ("[" + $firma.No + "] HATA: " + $firma.Ad + " - " + $_.Exception.Message)
-        $basarisiz++
-    }
-}
+        sent.append(firm)
+        print(f"[{i:>2}/{len(firms)}] TASLAK: {firm['name']} -> {firm['email']}")
+        time.sleep(0.8)
+    except Exception as e:
+        failed.append(firm)
+        print(f"[{i:>2}/{len(firms)}] HATA: {firm['name']} -> {e}")
 
-Write-Output ""
-Write-Output ("TAMAMLANDI: " + $basarili + " basarili, " + $basarisiz + " basarisiz")
+print()
+print(f"TAMAMLANDI: {len(sent)} taslak olusturuldu, {len(failed)} hata")
+if failed:
+    for f in failed:
+        print(f"  HATALI: {f['name']} <{f['email']}>")
 ```
 
-Çalıştırma komutu:
+Script'i `C:/Users/tugrademirors/AppData/Local/Temp/draft_bulk.py` olarak kaydet, sonra çalıştır:
+
 ```bash
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/tugrademirors/AppData/Local/Temp/send_bulk.ps1" 2>&1
+PYTHONUTF8=1 python "C:/Users/tugrademirors/AppData/Local/Temp/draft_bulk.py"
 ```
+
+---
 
 ### Adım 4 — Sonucu raporla
 
-Her firmayı `[N/16] GÖNDERİLDİ` veya `[N/16] HATA` olarak göster.
-Sonunda özet yaz: kaç başarılı, kaç hatalı.
+Her firmayı `[N/X] TASLAK` veya `[N/X] HATA` olarak göster.
+Sonunda özet: kaç taslak, kaç hatalı. Kullanıcıya taslakların Taslaklar klasöründe
+olduğunu, kontrol edip kendisinin göndereceğini söyle. Orijinal taslak da orada kalır.
 
 ---
 
@@ -132,27 +214,58 @@ Sonunda özet yaz: kaç başarılı, kaç hatalı.
 |------|-------|
 | olDrafts klasör kodu | `16` |
 | To recipient tipi | `1` (olTo), CC = `2`, BCC = `3` |
-| Outlook COM | `New-Object -ComObject Outlook.Application` |
-| PS değişken kaybı | Dollar sign'lar Bash'den geçerken kaybolur → Script'i Write ile dosyaya yaz, `powershell -File` ile çalıştır |
-| Encoding sorunu | Python print için `sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')` |
-| Taslak kopyalama | `$draft.Copy()` — orijinal taslak bozulmaz |
-| CC grupları | Outlook contact group isimleri (örn. "volkswagen cc") olduğu gibi kalır, Outlook expand eder |
+| Taslak kopyalama | `draft.Copy()` — ekler dahil her şey kopyalanır, orijinal bozulmaz |
+| CreateItem(0) yasak | Elle kopyalamada ekler kaybolur — kullanma |
+| Dosya kilitli | Excel açıkken `shutil.copy2()` ile temp'e kopyala, oradan oku |
+| Encoding | `PYTHONUTF8=1` env var ile çalıştır |
+| CC grupları | Outlook contact group isimleri olduğu gibi kalır, Outlook expand eder |
+| Sarı renk RGB | `r > 200 and g > 200 and b < 100` — turuncu/yeşil için eşikleri ayarla |
 
 ---
 
 ## GÜVENLİK
 
-- Orijinal taslağa **kesinlikle dokunma** — her zaman `.Copy()` kullan
-- Göndermeden önce taslak içeriğini ve alıcı listesini kullanıcıya göster, onay al
-- "Gönder" / "tamam" / "evet" gibi açık onay olmadan gönderme
+- Orijinal taslağa **kesinlikle dokunma** — her zaman `draft.Copy()` kullan
+- **Asla `Send()` çağırma** — sadece `Save()`; gönderen kullanıcıdır
+- Taslakları oluşturmadan önce alıcı listesini ve taslak özetini (konu, CC, ekler) kullanıcıya göster
+- **"Tamam" / "evet"** gibi açık onay olmadan taslak oluşturma
+- Ek yoksa kullanıcıyı uyar — RFQ maillerinde ek olması beklenir
 
 ---
 
 ## ÖRNEK KULLANIM
 
-Kullanıcı: *"Şu Excel'deki firmalara taslak maili gönderir misin?"*
+**Senaryo A — Tüm listeye gönder:**
+> "Şu Excel'deki ISG firmalarına taslak maili gönderir misin?"
+1. Excel → sheet seç → firma + email listesi
+2. Taslak doğrula (konu, CC, ekler) → onay al
+3. draft.Copy() + Save() ile taslakları oluştur → raporla
 
-1. Excel'i oku → firma + e-posta listesini çıkar
-2. Outlook taslağını bul → konu, CC, ek sayısını kullanıcıya yaz
-3. Onay al → "Tamam gönder" bekle
-4. PowerShell script'i yaz → çalıştır → sonucu raporla
+**Senaryo B — Filtrelenmiş listeye gönder:**
+> "Sarı işaretli firmalara gönder"
+1. Excel → renk filtresi uygula → sadece sarı satırları al
+2. Taslak doğrula → onay al
+3. draft.Copy() + Save() ile taslakları oluştur → raporla
+
+**Senaryo C — RFQ mail oluştur ve gönder:**
+> "Bu RFQ dosyasını firmalara mail atsın"
+1. Mail gövdesi kısa olmalı: "Ekli talebimize göre teklif verin"
+2. RFQ dosyasını Outlook draft'a **ek olarak** ekle
+3. Toplu taslak akışını uygula
+
+---
+
+## VAULT ENTEGRASYONU
+
+**İlgili Topic:** `Topics/Satin-Alma-Otomasyonu.md`
+
+Skill tamamlandıktan sonra session kaydet:
+
+```bash
+PYTHONUTF8=1 python ~/.claude/skills/session-memory/scripts/obsidian_writer.py save \
+  --project "Satin-Alma-Otomasyonu" \
+  --title "Toplu mail: <taslak konusu kısa>" \
+  --summary "<N> firma için toplu mail taslağı oluşturuldu. Konu: <konu>. <M> başarılı, <K> hatalı." \
+  --done "Excel okundu|Taslak doğrulandı|Toplu taslaklar oluşturuldu" \
+  --tags "outlook,toplu-mail,satinalma"
+```
