@@ -6,8 +6,9 @@ description: Use when preparing the same Outlook draft email for multiple recipi
 # Outlook Toplu Mail Taslakları
 
 Outlook'ta hazır bir taslağı, Excel'deki firma listesindeki her adres için ayrı bir taslak olarak
-Taslaklar klasörüne kaydeder. **Mail gönderilmez** — Outlook'ta gönderme, taşıma, silme yasak;
-gönderen her zaman kullanıcıdır.
+Taslaklar klasörüne kaydeder. **Mail gönderilmez.** Outlook'ta yalnızca mail okumak ve
+Taslaklar'a yeni taslak kaydetmek serbest; gönderme, klasörler arası taşıma, silme, klasör
+oluşturma, kategori/bayrak/okundu değişikliği istisnasız yasak. Gönderen her zaman kullanıcıdır.
 Orijinal taslağa dokunulmaz; Subject, gövde, CC, **ekler** birebir korunur, sadece To değişir.
 
 ---
@@ -252,20 +253,3 @@ olduğunu, kontrol edip kendisinin göndereceğini söyle. Orijinal taslak da or
 1. Mail gövdesi kısa olmalı: "Ekli talebimize göre teklif verin"
 2. RFQ dosyasını Outlook draft'a **ek olarak** ekle
 3. Toplu taslak akışını uygula
-
----
-
-## VAULT ENTEGRASYONU
-
-**İlgili Topic:** `Topics/Satin-Alma-Otomasyonu.md`
-
-Skill tamamlandıktan sonra session kaydet:
-
-```bash
-PYTHONUTF8=1 python ~/.claude/skills/session-memory/scripts/obsidian_writer.py save \
-  --project "Satin-Alma-Otomasyonu" \
-  --title "Toplu mail: <taslak konusu kısa>" \
-  --summary "<N> firma için toplu mail taslağı oluşturuldu. Konu: <konu>. <M> başarılı, <K> hatalı." \
-  --done "Excel okundu|Taslak doğrulandı|Toplu taslaklar oluşturuldu" \
-  --tags "outlook,toplu-mail,satinalma"
-```
