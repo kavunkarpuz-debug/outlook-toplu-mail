@@ -48,7 +48,9 @@ print("Aktif sheet (son kayıt):", wb.active.title)
 
 Çıktıyı kullanıcıya göster ve **hangi sheet'i kullanmasını istediğini sor.**
 
-Kullanıcı onayladıktan sonra o sheet'i yükle ve alıcıları çıkar:
+Kullanıcı onayladıktan sonra o sheet'i yükle ve alıcıları çıkar. Şirket adı ve e-posta
+sütunlarını başlık satırından bul — aşağıdaki `row[1]` / `row[5]` (B ve F sütunu) yalnızca bir
+listenin düzenidir, sütun yeri dosyadan dosyaya değişir; emin değilsen kullanıcıya sor:
 
 ```python
 ws = wb["KULLANICI_SHEET_ADI"]   # wb.active değil — kullanıcının seçtiği
