@@ -111,21 +111,18 @@ Firma listesini kullanıcıya göster, onay al.
 Outlook'taki en son değiştirilen taslağı oku:
 
 ```python
-import win32com.client as win32, pythoncom
-pythoncom.CoInitialize()
-outlook = win32.Dispatch('outlook.application')
-ns = outlook.GetNamespace('MAPI')
-drafts = ns.GetDefaultFolder(16)
-items = drafts.Items
-items.Sort('[LastModificationTime]', True)
-draft = items.GetFirst()
+import os, sys
+sys.path.insert(0, os.path.expanduser("~/.claude/scripts"))
+import outlook_helper as oh
 
-print("KONU:", draft.Subject)
-print("CC:", draft.CC)
-print("EK SAYISI:", draft.Attachments.Count)
-for i in range(1, draft.Attachments.Count + 1):
-    print("  Ek:", draft.Attachments.Item(i).FileName)
-print("GÖVDE (ilk 300 karakter):", draft.Body[:300])
+with oh.outlook_lock():
+    draft = oh.latest_draft()
+    print("KONU:", draft.Subject)
+    print("CC:", draft.CC)
+    print("EK SAYISI:", draft.Attachments.Count)
+    for i in range(1, draft.Attachments.Count + 1):
+        print("  Ek:", draft.Attachments.Item(i).FileName)
+    print("GÖVDE (ilk 300 karakter):", draft.Body[:300])
 ```
 
 Kullanıcıya göster:
@@ -143,22 +140,18 @@ Kullanıcı "tamam" / "evet" deyene kadar taslakları oluşturma. Hiçbir durumd
 
 ---
 
-### Adım 3 — Python ile taslakları oluştur (draft.Copy() kullanarak)
+### Adım 3 — Python ile taslakları oluştur (oh.copy_draft)
 
-**ZORUNLU:** Her firma için `draft.Copy()` ile kopya oluştur ve `Save()` ile Taslaklar'a kaydet — orijinal taslak bozulmaz,
-ekler ve CC dahil her şey korunur. `CreateItem(0)` **kullanma** — ekler kaybolur.
+Her firma için `oh.copy_draft()` ile taslağın kopyasını yeni taslak olarak kaydet — orijinal
+taslak bozulmaz, ekler ve CC dahil her şey korunur, sadece To değişir. Yeni boş taslak açıp
+elle doldurma (`CreateItem`) — ekler kaybolur.
 
 Script'i dosyaya yaz ve çalıştır:
 
 ```python
-import win32com.client as win32, pythoncom, time
-pythoncom.CoInitialize()
-outlook = win32.Dispatch('outlook.application')
-ns = outlook.GetNamespace('MAPI')
-drafts = ns.GetDefaultFolder(16)
-items = drafts.Items
-items.Sort('[LastModificationTime]', True)
-draft = items.GetFirst()
+import os, sys, time
+sys.path.insert(0, os.path.expanduser("~/.claude/scripts"))
+import outlook_helper as oh
 
 firms = [
     {"name": "Firma Adı 1", "email": "email1@domain.com"},
@@ -167,26 +160,17 @@ firms = [
 
 sent, failed = [], []
 
-for i, firm in enumerate(firms, 1):
-    try:
-        kopya = draft.Copy()
-
-        # To alıcılarını temizle, yeni ekle
-        to_remove = [r for r in kopya.Recipients if r.Type == 1]
-        for r in to_remove:
-            r.Delete()
-
-        yeni = kopya.Recipients.Add(firm["email"])
-        yeni.Type = 1  # olTo
-        kopya.Recipients.ResolveAll()
-        kopya.Save()  # Taslaklar'da kalır; ASLA Send() kullanma
-
-        sent.append(firm)
-        print(f"[{i:>2}/{len(firms)}] TASLAK: {firm['name']} -> {firm['email']}")
-        time.sleep(0.8)
-    except Exception as e:
-        failed.append(firm)
-        print(f"[{i:>2}/{len(firms)}] HATA: {firm['name']} -> {e}")
+with oh.outlook_lock():
+    draft = oh.latest_draft()
+    for i, firm in enumerate(firms, 1):
+        try:
+            oh.copy_draft(draft, [firm["email"]])  # Taslaklar'da kalır, gönderilmez
+            sent.append(firm)
+            print(f"[{i:>2}/{len(firms)}] TASLAK: {firm['name']} -> {firm['email']}")
+            time.sleep(0.8)
+        except Exception as e:
+            failed.append(firm)
+            print(f"[{i:>2}/{len(firms)}] HATA: {firm['name']} -> {e}")
 
 print()
 print(f"TAMAMLANDI: {len(sent)} taslak olusturuldu, {len(failed)} hata")
@@ -217,8 +201,8 @@ olduğunu, kontrol edip kendisinin göndereceğini söyle. Orijinal taslak da or
 |------|-------|
 | olDrafts klasör kodu | `16` |
 | To recipient tipi | `1` (olTo), CC = `2`, BCC = `3` |
-| Taslak kopyalama | `draft.Copy()` — ekler dahil her şey kopyalanır, orijinal bozulmaz |
-| CreateItem(0) yasak | Elle kopyalamada ekler kaybolur — kullanma |
+| Outlook erişimi | Sadece `~/.claude/scripts/outlook_helper.py` (`latest_draft`, `copy_draft`), `oh.outlook_lock()` içinde |
+| Taslak kopyalama | `oh.copy_draft()` — ekler dahil her şey kopyalanır, orijinal bozulmaz |
 | Dosya kilitli | Excel açıkken `shutil.copy2()` ile temp'e kopyala, oradan oku |
 | Encoding | `PYTHONUTF8=1` env var ile çalıştır |
 | CC grupları | Outlook contact group isimleri olduğu gibi kalır, Outlook expand eder |
@@ -228,7 +212,7 @@ olduğunu, kontrol edip kendisinin göndereceğini söyle. Orijinal taslak da or
 
 ## GÜVENLİK
 
-- Orijinal taslağa **kesinlikle dokunma** — her zaman `draft.Copy()` kullan
+- Orijinal taslağa **kesinlikle dokunma** — her zaman `oh.copy_draft()` kullan
 - **Asla `Send()` çağırma** — sadece `Save()`; gönderen kullanıcıdır
 - Taslakları oluşturmadan önce alıcı listesini ve taslak özetini (konu, CC, ekler) kullanıcıya göster
 - **"Tamam" / "evet"** gibi açık onay olmadan taslak oluşturma
@@ -242,13 +226,13 @@ olduğunu, kontrol edip kendisinin göndereceğini söyle. Orijinal taslak da or
 > "Şu Excel'deki ISG firmalarına taslak maili gönderir misin?"
 1. Excel → sheet seç → firma + email listesi
 2. Taslak doğrula (konu, CC, ekler) → onay al
-3. draft.Copy() + Save() ile taslakları oluştur → raporla
+3. oh.copy_draft() ile taslakları oluştur → raporla
 
 **Senaryo B — Filtrelenmiş listeye gönder:**
 > "Sarı işaretli firmalara gönder"
 1. Excel → renk filtresi uygula → sadece sarı satırları al
 2. Taslak doğrula → onay al
-3. draft.Copy() + Save() ile taslakları oluştur → raporla
+3. oh.copy_draft() ile taslakları oluştur → raporla
 
 **Senaryo C — RFQ mail oluştur ve gönder:**
 > "Bu RFQ dosyasını firmalara mail atsın"
